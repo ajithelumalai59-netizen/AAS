@@ -123,20 +123,20 @@ form span:empty{display:none}
     <p class="sub">Sign in to save your profile details</p>
     <a class="login-home" href="https://aashop-seven.vercel.app">← <span class="long">Back to the shop</span><span class="short">Shop</span></a>
   </div>
-  <form id="login-form">
-    <div class="f half" style="--i:0">
+  <form id="login-form" novalidate>
+    <div class="f half signup-only" style="--i:0" hidden>
       <label for="na" id="name-label">Name</label>
-      <input type="text" id="na" placeholder="Your name" autocomplete="name">
+      <input type="text" id="na" name="name" placeholder="Your name" autocomplete="name">
       <span id="s1"></span>
     </div>
-    <div class="f half" style="--i:1">
+    <div class="f half signup-only" style="--i:1" hidden>
       <label for="nu" id="phone-label">Number</label>
-      <input type="tel" id="nu" inputmode="numeric" autocomplete="tel" placeholder="Your number">
+      <input type="tel" id="nu" name="phone" inputmode="numeric" autocomplete="tel" placeholder="Your number">
       <span id="s2"></span>
     </div>
     <div class="f half" style="--i:2">
       <label for="ma">E-mail</label>
-      <input type="email" id="ma" placeholder="Your e-mail" autocomplete="email">
+      <input type="email" id="ma" name="email" placeholder="Your e-mail" autocomplete="email">
       <span id="s3"></span>
     </div>
     <div class="f half" style="--i:3">
@@ -145,15 +145,16 @@ form span:empty{display:none}
         <input type="password" id="password" minlength="6" autocomplete="current-password" placeholder="6+ characters">
         <button type="button" id="pw-toggle" aria-label="Show password">Show</button>
       </div>
-      <span id="s4" role="status" aria-live="polite"></span>
+      <span id="s4"></span>
     </div>
-    <div class="f full" style="--i:4">
+    <div class="f full signup-only" style="--i:4" hidden>
       <label for="photo" id="photo-label">Profile photo</label>
       <div class="row">
         <input type="file" id="photo" accept="image/*">
         <img id="photo-preview" alt="Profile photo preview" hidden>
       </div>
     </div>
+    <span id="form-error" role="alert" style="grid-column:1/-1"></span>
     <input type="submit" id="login-submit" value="Sign in">
     <button type="button" id="auth-mode" class="auth-mode">New here? Create an account</button>
   </form>
@@ -217,23 +218,81 @@ document.getElementById('photo').addEventListener('change', event => {
 </script>
 <script>
 (() => {
-  const form = document.querySelector('form');
-  const profileKey = 'allAreaShopProfile';
-  let existing = null;
-  try { existing = JSON.parse(localStorage.getItem(profileKey) || 'null'); } catch {}
+  // Same server as the API. If the page is opened from another address, set this to e.g. 'http://localhost:3000'.
+  const API_BASE = '';
+  const TOKEN_KEY = 'aasToken';
+  const PROFILE_KEY = 'allAreaShopProfile';
+
+  const form = document.getElementById('login-form');
+  const submitBtn = document.getElementById('login-submit');
+  const modeBtn = document.getElementById('auth-mode');
+  const errorEl = document.getElementById('form-error');
+  const subEl = document.querySelector('.sub');
+  const signupOnly = document.querySelectorAll('.signup-only');
+  const val = id => document.getElementById(id)?.value.trim() || '';
+  let mode = 'login';
+
+  let oldProfile = null;
+  try { oldProfile = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null'); } catch {}
   const edit = new URLSearchParams(location.search).has('edit');
-  if (existing && !edit) location.replace('../index.html#profile');
-  const fields = form ? [...form.querySelectorAll('input:not([type=submit]):not([type=file]), select')] : [];
-  const ids = {name:'na', phone:'nu', email:'ma'};
-  const byName = key => document.getElementById(ids[key]) || fields.find(el => (el.name||'').toLowerCase().includes(key) || (el.id||'').toLowerCase().includes(key));
-  if (edit && existing) { for (const key of ['name','phone','email','gender']) { const field=byName(key); if(field) field.value=existing[key]||''; } }
-  form?.addEventListener('submit', event => {
+  if (localStorage.getItem(TOKEN_KEY) && !edit) location.replace('../index.html#profile');
+
+  function setMode(next) {
+    mode = next;
+    const signup = mode === 'signup';
+    signupOnly.forEach(el => el.hidden = !signup);
+    submitBtn.value = signup ? 'Create account' : 'Sign in';
+    modeBtn.textContent = signup ? 'Already have an account? Sign in' : 'New here? Create an account';
+    subEl.textContent = signup ? 'Create an account to save your details' : 'Sign in to see your details';
+    document.getElementById('password').autocomplete = signup ? 'new-password' : 'current-password';
+    errorEl.textContent = '';
+  }
+  modeBtn.addEventListener('click', () => setMode(mode === 'login' ? 'signup' : 'login'));
+
+  if (edit && oldProfile) {
+    document.getElementById('na').value = oldProfile.name || '';
+    document.getElementById('nu').value = oldProfile.phone || '';
+    document.getElementById('ma').value = oldProfile.email || '';
+  }
+
+  function showError(message) { errorEl.textContent = message; }
+
+  form.addEventListener('submit', async event => {
     event.preventDefault();
-    const value = name => byName(name)?.value?.trim() || '';
-    const profile = {name:value('name'), phone:value('phone'), email:value('email'), gender:value('gender'), photo:existing?.photo||''};
-    const file = form.querySelector('input[type=file]');
-    const save = () => { try { localStorage.setItem(profileKey, JSON.stringify(profile)); location.href='../index.html#profile'; } catch { alert('Could not save details in this browser.'); } };
-    if(file?.files?.[0]) { const reader=new FileReader(); reader.onload=()=>{profile.photo=reader.result;save();}; reader.readAsDataURL(file.files[0]); } else save();
+    errorEl.textContent = '';
+    const name = val('na'), phone = val('nu');
+    const email = val('ma').toLowerCase();
+    const password = document.getElementById('password').value;
+
+    if (!/^\S+@\S+\.\S+$/.test(email)) return showError('Enter a valid e-mail.');
+    if (password.length < 6) return showError('Password must be at least 6 characters.');
+    if (mode === 'signup' && !name) return showError('Please enter your name.');
+
+    const endpoint = mode === 'signup' ? '/api/auth/register' : '/api/auth/login';
+    const body = mode === 'signup' ? { name, phone, email, password } : { email, password };
+
+    submitBtn.disabled = true;
+    try {
+      const res = await fetch(API_BASE + endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+
+      localStorage.setItem(TOKEN_KEY, data.token);
+      // Profile photo is kept only in this browser (not on the server).
+      const photo = window.profilePhotoData || (oldProfile?.email === data.user.email ? oldProfile.photo : '') || '';
+      localStorage.setItem(PROFILE_KEY, JSON.stringify({
+        name: data.user.name, phone: data.user.phone, email: data.user.email, gender: '', photo
+      }));
+      location.href = '../index.html#profile';
+    } catch (err) {
+      showError(err instanceof TypeError ? 'Could not reach the server. Check that it is running.' : err.message);
+    } finally {
+      submitBtn.disabled = false;
+    }
   });
 })();
 </script>
